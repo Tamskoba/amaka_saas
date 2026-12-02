@@ -399,26 +399,21 @@
                             {{-- Export PDF --}}
                             <div class="shrink-0">
 
-                                <button
-                                    type="button"
-                                    wire:click="exportDetailedPdf"
-                                    wire:loading.attr="disabled"
-                                    wire:target="exportDetailedPdf"
-                                    class="inline-flex items-center gap-2 rounded-xl bg-[#4B2E1F] px-5 py-3 text-sm font-semibold text-white transition hover:bg-[#6B4A3A] disabled:cursor-not-allowed disabled:opacity-50"
+                                <a
+                                    href="{{ route('admin.synthesis.detailed-pdf', [
+                                        'user' => $selectedUserId,
+                                        'session' => $selectedSessionId,
+                                        'showMetadata' => $showDetailedMetadata ? 1 : 0,
+                                    ]) }}"
+                                    class="inline-flex items-center gap-2 rounded-xl px-5 py-3 text-sm font-semibold text-white transition hover:bg-[#6B4A3A]"
                                     style="
                                         background-color: #BB7229;
                                         padding-top: 10px;
                                         padding-bottom: 10px;
                                     "
                                 >
-                                    <span wire:loading.remove wire:target="exportDetailedPdf">
-                                        Exporter en PDF
-                                    </span>
-
-                                    <span wire:loading wire:target="exportDetailedPdf">
-                                        Préparation du PDF...
-                                    </span>
-                                </button>
+                                    <span>Exporter en PDF</span>
+                                </a>
 
                             </div>
 
