@@ -13,6 +13,8 @@ use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Gate;
 use Livewire\Component;
 use Barryvdh\DomPDF\Facade\Pdf;
+use Illuminate\Support\Facades\Log;
+use Throwable;
 
 class FunctionalSynthesisView extends Component
 {
@@ -464,70 +466,139 @@ class FunctionalSynthesisView extends Component
     /**
      * Exporte la synthèse fonctionnelle détaillée au format PDF.
      */
+
     public function exportDetailedPdf()
     {
-        // L'export est réservé au mode détaillé.
-        abort_unless(
-            $this->presentationMode === 'detailed',
-            403,
-            'L’export PDF est disponible uniquement en mode détaillé.'
-        );
+        $start = microtime(true);
+        $lastStep = $start;
 
-        // Vérification de l'utilisateur et de ses autorisations.
-        $user = $this->getSelectedUser();
+        $logStep = function (string $step, array $extra = []) use (&$lastStep, $start) {
+            $now = microtime(true);
 
-        Gate::authorize('functional-synthesis.view', $user);
+            Log::info('PDF DETAILLE - ' . $step, array_merge([
+                'step_duration' => round($now - $lastStep, 2) . ' sec',
+                'total_duration' => round($now - $start, 2) . ' sec',
+                'memory' => round(memory_get_usage(true) / 1024 / 1024, 2) . ' MB',
+                'peak_memory' => round(memory_get_peak_usage(true) / 1024 / 1024, 2) . ' MB',
+            ], $extra));
 
-        // Vérification que la session appartient bien à cet utilisateur.
-        $session = $this->getSelectedSession($user);
+            $lastStep = $now;
+        };
 
-        // Recharger les questionnaires et les réponses de la session.
-        $responseSets = ResponseSet::query()
-            ->where('user_id', $user->id)
-            ->where('session_id', $session->id)
-            ->with([
-                'form.sections.questions.options',
-                'answers.question.options',
-                'answers.question.section',
-            ])
-            ->orderBy('form_id')
-            ->orderBy('id')
-            ->get();
+        try {
+            $logStep('Début export');
 
-        // Reconstruire la synthèse à partir des données actuelles.
-        $detailedSynthesis = app(
-            DetailedSynthesisBuilder::class
-        )->build($responseSets);
+            abort_unless(
+                $this->presentationMode === 'detailed',
+                403,
+                'L’export PDF est disponible uniquement en mode détaillé.'
+            );
 
-        // Respecter l'état de la checkbox de traçabilité.
-        $showDetailedMetadata = $this->showDetailedMetadata;
+            $user = $this->getSelectedUser();
 
-        $pdf = Pdf::loadView(
-            'pdf.synthesis.detailed',
-            [
-                'user' => $user,
-                'session' => $session,
-                'synthesis' => $detailedSynthesis,
-                'showMetadata' => $showDetailedMetadata,
-                'exportedAt' => now(),
-            ]
-        )->setPaper('a4', 'portrait');
+            Gate::authorize('functional-synthesis.view', $user);
 
-        $filename = 'synthese-detaillee-session-'
-            . $session->session_number
-            . '-' . $user->id
-            . '.pdf';
+            $session = $this->getSelectedSession($user);
 
-        return response()->streamDownload(
-            function () use ($pdf) {
-                echo $pdf->output();
-            },
-            $filename,
-            [
-                'Content-Type' => 'application/pdf',
-            ]
-        );
-    }    
+            $logStep('Vérifications terminées');
+
+            // Chargement des questionnaires et réponses
+            $responseSets = ResponseSet::query()
+                ->where('user_id', $user->id)
+                ->where('session_id', $session->id)
+                ->with([
+                    'form.sections.questions.options',
+                    'answers.question.options',
+                    'answers.question.section',
+                ])
+                ->orderBy('form_id')
+                ->orderBy('id')
+                ->get();
+
+            $logStep('ResponseSets chargés', [
+                'response_sets_count' => $responseSets->count(),
+                'answers_count' => $responseSets->sum(
+                    fn ($set) => $set->answers->count()
+                ),
+            ]);
+
+            // Construction de la synthèse
+            $detailedSynthesis = app(
+                DetailedSynthesisBuilder::class
+            )->build($responseSets);
+
+            $logStep('Synthèse construite', [
+                'rubrics_count' => count($detailedSynthesis['rubrics'] ?? []),
+                'items_count' => collect($detailedSynthesis['rubrics'] ?? [])
+                    ->sum(fn ($rubric) => count($rubric['items'] ?? [])),
+            ]);
+
+            $showDetailedMetadata = $this->showDetailedMetadata;
+
+            // Préparation du PDF
+            $pdf = Pdf::loadView(
+                'pdf.synthesis.detailed',
+                [
+                    'user' => $user,
+                    'session' => $session,
+                    'synthesis' => $detailedSynthesis,
+                    'showMetadata' => $showDetailedMetadata,
+                    'exportedAt' => now(),
+                ]
+            )->setPaper('a4', 'portrait');
+
+            $logStep('Vue PDF préparée');
+
+            $filename = 'synthese-detaillee-session-'
+                . $session->session_number
+                . '-' . $user->id
+                . '.pdf';
+
+            return response()->streamDownload(
+                function () use ($pdf, $logStep) {
+                    try {
+                        $logStep('Début conversion DomPDF');
+
+                        $output = $pdf->output();
+
+                        $logStep('Conversion DomPDF terminée', [
+                            'pdf_size' => round(strlen($output) / 1024, 2) . ' KB',
+                        ]);
+
+                        echo $output;
+
+                        unset($output);
+
+                        $logStep('Envoi PDF terminé');
+
+                    } catch (Throwable $e) {
+                        Log::error('PDF DETAILLE - Erreur pendant la conversion', [
+                            'exception' => get_class($e),
+                            'message' => $e->getMessage(),
+                            'file' => $e->getFile(),
+                            'line' => $e->getLine(),
+                        ]);
+
+                        throw $e;
+                    }
+                },
+                $filename,
+                [
+                    'Content-Type' => 'application/pdf',
+                ]
+            );
+
+        } catch (Throwable $e) {
+            Log::error('PDF DETAILLE - Erreur avant le téléchargement', [
+                'exception' => get_class($e),
+                'message' => $e->getMessage(),
+                'file' => $e->getFile(),
+                'line' => $e->getLine(),
+            ]);
+
+            throw $e;
+        }
+    }
 
     /**
      * Affichage de la page.
