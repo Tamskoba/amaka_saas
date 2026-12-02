@@ -25,7 +25,7 @@ use App\Livewire\Admin\Users\UserSessionHistory;
 use App\Livewire\Admin\Synthesis\FunctionalSynthesisView;
 
 use App\Livewire\Sessions\SessionHistory;
-
+use App\Http\Controllers\Admin\DetailedSynthesisPdfController;
 
 /*
 |--------------------------------------------------------------------------
@@ -273,3 +273,10 @@ Route::post('/logout', function () {
     return redirect('/login');
 
 })->name('logout');
+
+Route::get(
+    '/admin/synthesis/{user}/sessions/{session}/detailed-pdf',
+    DetailedSynthesisPdfController::class
+)
+    ->middleware('auth')
+    ->name('admin.synthesis.detailed-pdf');
